@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
   Plus,
@@ -21,7 +21,6 @@ import { uploadReceiptFile } from '../../services/receiptService';
 import {
   formatIndianNumber,
   parseIndianNumber,
-  formatIndianWords,
 } from '../../utils/expenseCalculations';
 import { AccountModal } from './AccountModal';
 import {
@@ -79,8 +78,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [receiptName, setReceiptName] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
   const [isAddAccountOpen, setIsAddAccountOpen] = useState(false);
   const [error, setError] = useState('');
+
+  // Reset submission state when modal visibility changes
+  useEffect(() => {
+    if (!isOpen) {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  }, [isOpen]);
 
   // Populate initial data when editing or opening
   useEffect(() => {
@@ -121,9 +129,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setError('');
   }, [initialData, defaultType, isOpen, activeCategories, activeAccounts]);
 
-  const parsedAmount = useMemo(() => parseIndianNumber(amount), [amount]);
-  const amountInWords = useMemo(() => formatIndianWords(parsedAmount), [parsedAmount]);
-
   // Selected category subcategories
   const selectedCategoryObj = activeCategories.find((c) => c.id === categoryId) || activeCategories[0];
   const availableSubcategories = selectedCategoryObj?.subcategories || [];
@@ -154,6 +159,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isSubmittingRef.current) return;
     setError('');
 
     const numAmount = parseIndianNumber(amount);
@@ -181,6 +187,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
 
     try {
+      isSubmittingRef.current = true;
       setIsSubmitting(true);
 
       const isDedicated = type === 'transfer' ? transferCategory !== 'general' : false;
@@ -191,24 +198,31 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ? 'income'
           : (categoryId || activeCategories[0]?.id || 'cat_default_1');
 
-      const txPayload = {
+      const txPayload: any = {
         userId: currentUser?.uid || '',
         type,
         title: title.trim() || (type === 'transfer' && transferCategory === 'savings' ? 'Savings' : `${type.charAt(0).toUpperCase() + type.slice(1)} transaction`),
         amount: numAmount,
         categoryId: effectiveCategoryId,
-        subcategory: (type === 'transfer' || type === 'income') ? undefined : subcategory.trim() || undefined,
         accountId: effectiveAccountId,
-        toAccountId: type === 'transfer' ? (toAccountId || activeAccounts[1]?.id) : undefined,
-        transferCategory: type === 'transfer' ? transferCategory : undefined,
-        isDedicatedSavings: type === 'transfer' ? isDedicated : undefined,
-        originalTransactionId: type === 'refund' && originalTxId ? originalTxId : undefined,
         date,
-        description: description.trim() || undefined,
-        notes: notes.trim() || undefined,
-        receiptUrl: receiptUrl || undefined,
-        receiptName: receiptName || undefined,
       };
+
+      if (type !== 'transfer' && type !== 'income' && subcategory.trim()) {
+        txPayload.subcategory = subcategory.trim();
+      }
+      if (type === 'transfer') {
+        txPayload.toAccountId = toAccountId || activeAccounts[1]?.id;
+        if (transferCategory) txPayload.transferCategory = transferCategory;
+        txPayload.isDedicatedSavings = isDedicated;
+      }
+      if (type === 'refund' && originalTxId) {
+        txPayload.originalTransactionId = originalTxId;
+      }
+      if (description.trim()) txPayload.description = description.trim();
+      if (notes.trim()) txPayload.notes = notes.trim();
+      if (receiptUrl) txPayload.receiptUrl = receiptUrl;
+      if (receiptName) txPayload.receiptName = receiptName;
 
       if (initialData) {
         await handleEditTransaction({ ...initialData, ...txPayload });
@@ -221,6 +235,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       console.error(err);
       setError(err.message || 'Failed to save transaction');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -334,14 +349,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             {/* Amount and Title */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <div className="flex items-center justify-between mb-1 sm:mb-1.5">
-                  <label className="label-base !mb-0">Amount (₹) *</label>
-                  {parsedAmount > 0 && (
-                    <span className="text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                      {amountInWords ? `₹${amount} (${amountInWords})` : `₹${amount}`}
-                    </span>
-                  )}
-                </div>
+                <label className="label-base">Amount (₹) *</label>
                 <div className="relative">
                   <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-zinc-500 font-semibold">
                     ₹
